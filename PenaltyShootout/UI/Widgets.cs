@@ -78,12 +78,21 @@ public static class Widgets
 
         Ui.Text(sb, $"{m.HomeGoals} : {m.AwayGoals}", new Vector2(r.Center.X, r.Y + 2), Color.White, 0.68f, Align.Center, title: true);
 
-        int slots = Math.Max(MatchState.RegularRounds, Math.Max(m.HomeKicks.Count, m.AwayKicks.Count));
+        int slots = Math.Max(m.RegularRounds, Math.Max(m.HomeKicks.Count, m.AwayKicks.Count));
         DrawDots(sb, m.HomeKicks, slots, new Vector2(r.X + 30, r.Y + 68), 1);
         DrawDots(sb, m.AwayKicks, slots, new Vector2(r.Right - 30, r.Y + 68), -1);
 
-        string info = m.SuddenDeath ? "NÁHLÁ SMRT" : $"SÉRIE {Math.Min(m.Round, MatchState.RegularRounds)}/{MatchState.RegularRounds}";
+        string info = m.SuddenDeath ? "NÁHLÁ SMRT" : $"PENALTA {Math.Min(m.Round, m.RegularRounds)} z {m.RegularRounds}";
         Ui.Text(sb, info, new Vector2(r.Center.X, r.Y + 62), Ui.Accent, 0.68f, Align.Center);
+
+        if (m.Cup != null)
+        {
+            // vlevo nahoře pod "KOPEŠ / CHYTÁŠ TY" – uprostřed by kolidoval s titulky scén
+            var c = new Rectangle(24, 80, 230, 28);
+            Ui.Rect(sb, c, Color.Black * 0.55f);
+            Ui.Frame(sb, c, Ui.Accent * 0.6f, 1);
+            Ui.Text(sb, $"POHÁR - {m.Cup.StageName.ToUpperInvariant()}", new Vector2(c.Center.X, c.Y + 4), Ui.Accent, 0.62f, Align.Center);
+        }
     }
 
     private static void DrawDots(SpriteBatch sb, List<KickRecord> kicks, int slots, Vector2 start, int dir)
@@ -101,32 +110,78 @@ public static class Widgets
         }
     }
 
-    /// <summary>Karta exekutora se statistikami.</summary>
-    public static void KickerCard(SpriteBatch sb, Rectangle r, Kicker k, Team t, bool selected, bool used, KickRecord record)
+    /// <summary>Síla jako 1–5 kroužků (srozumitelné bez znalosti čísel).</summary>
+    public static void Stars(SpriteBatch sb, Vector2 pos, int stars, float radius = 7f, float alpha = 1f)
+    {
+        for (int i = 0; i < 5; i++)
+        {
+            var p = pos + new Vector2(radius + i * radius * 2.6f, radius);
+            if (i < stars) Ui.Dot(sb, p, radius, Ui.Accent * alpha);
+            else Ui.RingAt(sb, p, radius, Color.White * 0.35f * alpha);
+        }
+    }
+
+    /// <summary>Kompaktní karta střelce.</summary>
+    public static void KickerCard(SpriteBatch sb, Rectangle r, Kicker k, Team t, bool selected, bool used,
+        KickRecord record, bool recommended)
     {
         var fill = selected ? new Color(30, 55, 95, 235) : Ui.PanelColor;
         Ui.Panel(sb, r, fill, selected ? Ui.Accent : t.Shirt);
         if (selected) Ui.Frame(sb, r, Ui.Accent, 2);
 
-        float alpha = used ? 0.45f : 1f;
-        Ui.Text(sb, k.Name, new Vector2(r.X + 14, r.Y + 10), Color.White * alpha);
-        Ui.Text(sb, k.Position.Czech(), new Vector2(r.X + 14, r.Y + 40), Ui.Muted * alpha, 0.72f);
-        Ui.Text(sb, k.PenaltySkill.ToString(), new Vector2(r.Right - 14, r.Y + 8), Ui.Accent * alpha, 0.65f, Align.Right, title: true);
-
-        StatBar(sb, new Vector2(r.X + 14, r.Y + 70), r.Width - 28, "Razance", k.Power, alpha);
-        StatBar(sb, new Vector2(r.X + 14, r.Y + 93), r.Width - 28, "Umístění", k.Accuracy, alpha);
+        float alpha = used ? 0.4f : 1f;
+        Ui.TextFit(sb, k.Name, new Vector2(r.X + 14, r.Y + 8), Color.White * alpha, 1f, r.Width - 200);
+        Ui.Text(sb, k.Position.Czech(), new Vector2(r.X + 14, r.Y + 36), Ui.Muted * alpha, 0.68f);
 
         if (used && record != null)
         {
             var c = record.Scored ? Ui.GoalGreen : Ui.MissRed;
-            Ui.Text(sb, record.Scored ? "GÓL" : "NEDAL", new Vector2(r.Right - 14, r.Y + 38), c, 0.8f, Align.Right);
+            Ui.Text(sb, record.Scored ? "UŽ KOPAL - GÓL" : "UŽ KOPAL - NEDAL", new Vector2(r.Right - 14, r.Y + 10), c, 0.72f, Align.Right);
         }
+        else if (recommended)
+        {
+            var b = new Rectangle(r.Right - 164, r.Y + 10, 150, 26);
+            Ui.Rect(sb, b, Ui.GoalGreen);
+            Ui.Text(sb, "DOPORUČENO", new Vector2(b.Center.X, b.Y + 3), new Color(10, 30, 15), 0.66f, Align.Center, shadow: false);
+        }
+        else
+            Stars(sb, new Vector2(r.Right - 112, r.Y + 14), StarsFor(k.PenaltySkill), 7f, alpha);
+
+        StatBar(sb, new Vector2(r.X + 14, r.Y + 60), r.Width - 28, "Síla střely", k.Power, alpha);
+        StatBar(sb, new Vector2(r.X + 14, r.Y + 80), r.Width - 28, "Přesnost", k.Accuracy, alpha);
+    }
+
+    public static int StarsFor(int rating) => rating switch
+    {
+        >= 86 => 5,
+        >= 78 => 4,
+        >= 70 => 3,
+        >= 60 => 2,
+        _ => 1,
+    };
+
+    /// <summary>Kompaktní karta týmu pro výběr.</summary>
+    public static void TeamCard(SpriteBatch sb, Rectangle r, Team t, bool selected)
+    {
+        Ui.Panel(sb, r, selected ? new Color(30, 55, 95, 235) : Ui.PanelColor, selected ? Ui.Accent : t.Shirt);
+        if (selected) Ui.Frame(sb, r, Ui.Accent, 2);
+        Flag(sb, new Rectangle(r.X + 12, r.Y + 14, 48, 32), t);
+        Ui.TextFit(sb, t.Name, new Vector2(r.X + 70, r.Y + 10), Color.White, 0.85f, r.Width - 124);
+        Ui.TextFit(sb, t.Note ?? t.Code, new Vector2(r.X + 70, r.Y + 36), Ui.Muted, 0.6f, r.Width - 124);
+
+        // dres
+        Ui.Rect(sb, new Rectangle(r.Right - 44, r.Y + 12, 30, 22), t.Shirt);
+        Ui.Rect(sb, new Rectangle(r.Right - 41, r.Y + 34, 24, 11), t.Shorts);
+        Ui.Frame(sb, new Rectangle(r.Right - 44, r.Y + 12, 30, 22), Color.Black * 0.4f, 1);
+
+        Ui.Text(sb, "Síla", new Vector2(r.X + 12, r.Bottom - 30), Ui.Muted, 0.62f, shadow: false);
+        Stars(sb, new Vector2(r.X + 62, r.Bottom - 30), t.Stars, 7f);
     }
 
     public static void StatBar(SpriteBatch sb, Vector2 pos, int width, string label, int value, float alpha = 1f)
     {
         Ui.Text(sb, label, pos + new Vector2(0, -3), Ui.Muted * alpha, 0.65f, shadow: false);
-        var bar = new Rectangle((int)pos.X + 92, (int)pos.Y + 2, width - 130, 10);
+        var bar = new Rectangle((int)pos.X + 104, (int)pos.Y + 2, width - 142, 10);
         Ui.Bar(sb, bar, value / 100f, StatColor(value) * alpha);
         Ui.Text(sb, value.ToString(), new Vector2(pos.X + width, pos.Y - 3), Color.White * alpha, 0.65f, Align.Right, shadow: false);
     }
@@ -145,15 +200,34 @@ public static class Widgets
         Ui.Panel(sb, r, fill, selected ? Ui.Accent : t.KeeperShirt);
         if (selected) Ui.Frame(sb, r, Ui.Accent, 2);
         Ui.Text(sb, g.Name, new Vector2(r.X + 14, r.Y + 10), Color.White);
-        Ui.Text(sb, $"Brankář  -  {g.Tier}", new Vector2(r.X + 14, r.Y + 36), Ui.Muted, 0.75f);
+        Ui.Text(sb, $"Brankář - {g.Tier}", new Vector2(r.X + 14, r.Y + 36), Ui.Muted, 0.75f);
         Ui.Text(sb, g.Rating.ToString(), new Vector2(r.Right - 14, r.Y + 8), Ui.Accent, 0.65f, Align.Right, title: true);
         StatBar(sb, new Vector2(r.X + 14, r.Y + 64), r.Width - 28, "Chytání", g.Rating);
     }
 
-    public static void Button(SpriteBatch sb, Rectangle r, string text, bool selected)
+    public static void Button(SpriteBatch sb, Rectangle r, string text, bool selected, string subtitle = null)
     {
         Ui.Panel(sb, r, selected ? new Color(255, 200, 40, 240) : Ui.PanelColor, selected ? Color.White : Ui.Accent);
-        Ui.Text(sb, text, new Vector2(r.Center.X, r.Center.Y - 13), selected ? new Color(20, 20, 30) : Color.White, 1f, Align.Center, shadow: !selected);
+        var col = selected ? new Color(20, 20, 30) : Color.White;
+        if (subtitle == null)
+        {
+            Ui.TextFit(sb, text, new Vector2(r.Center.X, r.Center.Y - 13), col, 1f, r.Width - 16, Align.Center, shadow: !selected);
+            return;
+        }
+        Ui.TextFit(sb, text, new Vector2(r.Center.X, r.Y + 7), col, 1f, r.Width - 16, Align.Center, shadow: !selected);
+        Ui.TextFit(sb, subtitle, new Vector2(r.Center.X, r.Y + 37), selected ? new Color(60, 50, 20) : Ui.Muted, 0.62f, r.Width - 16, Align.Center, shadow: false);
+    }
+
+    /// <summary>Velké tlačítko se šipkou (skok brankáře).</summary>
+    public static void ArrowButton(SpriteBatch sb, Rectangle r, Vector2 dir, string label, string key, bool highlight, bool chosen, float glow)
+    {
+        var fill = chosen ? new Color(255, 200, 40, 240) : Ui.PanelColor;
+        Ui.Panel(sb, r, fill, highlight ? Ui.Accent : new Color(90, 170, 255));
+        if (highlight && !chosen) Ui.Frame(sb, r, Ui.Accent * (0.4f + 0.6f * glow), 3);
+        var col = chosen ? new Color(20, 20, 30) : Color.White;
+        Ui.Arrow(sb, new Vector2(r.Center.X, r.Y + 28), dir, 32, col, 6);
+        Ui.Text(sb, label, new Vector2(r.Center.X, r.Y + 50), col, 0.8f, Align.Center, shadow: !chosen);
+        Ui.Text(sb, key, new Vector2(r.Center.X, r.Bottom - 22), chosen ? new Color(60, 50, 20) : Ui.Muted, 0.55f, Align.Center, shadow: false);
     }
 
     public static void Hint(SpriteBatch sb, string text)

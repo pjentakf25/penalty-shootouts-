@@ -138,6 +138,30 @@ public static class Ui
         sb.DrawString(font, s, p, c, 0, Vector2.Zero, scale, SpriteEffects.None, 0);
     }
 
+    /// <summary>Text, který se zmenší, aby se vešel do maxWidth.</summary>
+    public static void TextFit(SpriteBatch sb, string s, Vector2 pos, Color c, float scale, float maxWidth,
+        Align align = Align.Left, bool title = false, bool shadow = true)
+    {
+        float w = Measure(s, scale, title).X;
+        if (w > maxWidth) scale *= maxWidth / w;
+        Text(sb, s, pos, c, scale, align, title, shadow);
+    }
+
+    /// <summary>Šipka kreslená čarami (font šipky neumí). dir = směr hrotu.</summary>
+    public static void Arrow(SpriteBatch sb, Vector2 center, Vector2 dir, float size, Color c, float thickness = 5f)
+    {
+        dir.Normalize();
+        var tip = center + dir * size * 0.5f;
+        var tail = center - dir * size * 0.5f;
+        var side = new Vector2(-dir.Y, dir.X);
+        Line(sb, tail, tip, c, thickness);
+        Line(sb, tip, tip - dir * size * 0.4f + side * size * 0.35f, c, thickness);
+        Line(sb, tip, tip - dir * size * 0.4f - side * size * 0.35f, c, thickness);
+    }
+
+    /// <summary>Hodnota 0..1 pulzující v čase – pro blikající výzvy.</summary>
+    public static float Pulse(float time, float speed = 5f) => 0.5f + 0.5f * MathF.Sin(time * speed);
+
     /// <summary>Text vycentrovaný na bod se škálováním kolem středu (vyskakující nápisy).</summary>
     public static void TextCentered(SpriteBatch sb, string s, Vector2 center, Color c, float scale, bool title = true)
     {

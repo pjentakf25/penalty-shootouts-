@@ -7,28 +7,33 @@ using PenaltyShootout.World;
 
 namespace PenaltyShootout.Scenes;
 
-/// <summary>Před každou sérií: kdo z tvého týmu půjde kopat?</summary>
+/// <summary>
+/// Před každou penaltou: kdo z tvého týmu půjde kopat? Nejlepší volný hráč je předvybraný
+/// (stačí Enter) a tlačítkem dole lze výběr nechat na hře až do konce zápasu.
+/// </summary>
 public sealed class KickerSelectScene : Scene
 {
     private readonly MatchState _match;
     private readonly SelectionGrid _grid;
     private readonly KeeperController _keeper;
     private readonly Ball _ball = new();
+    private readonly Kicker _recommended;
+
+    private int AutoIndex => _match.Home.Kickers.Count;
 
     public KickerSelectScene(PenaltyGame game, MatchState match) : base(game)
     {
         _match = match;
+        _recommended = match.RecommendedKicker();
         _grid = new SelectionGrid
         {
-            Count = match.Home.Kickers.Count,
+            Count = match.Home.Kickers.Count + 1, // + tlačítko "vybírej za mě"
             Columns = 2,
             RectFor = CardRect,
-            IsEnabled = i => !_match.IsUsed(_match.Home.Kickers[i]),
+            IsEnabled = i => i == AutoIndex || !_match.IsUsed(_match.Home.Kickers[i]),
             OnMove = game.Audio.Click,
         };
-        // vyber prvního volného
-        for (int i = 0; i < _grid.Count; i++)
-            if (_grid.IsEnabled(i)) { _grid.Selected = i; break; }
+        _grid.Selected = match.Home.Kickers.IndexOf(_recommended);
 
         _keeper = new KeeperController(Appearance.ForKeeper(match.AwayKeeper, match.Away));
         _ball.Reset();
@@ -40,7 +45,9 @@ public sealed class KickerSelectScene : Scene
             Game.SetArena(_match.Arena, _match.Home.Shirt, _match.Away.Shirt);
     }
 
-    private static Rectangle CardRect(int i) => new(Ui.Width / 2 - 590 + (i % 2) * 600, 150 + (i / 2) * 128, 580, 116);
+    private Rectangle CardRect(int i) => i == AutoIndex
+        ? new Rectangle(Ui.Width / 2 - 280, 590, 560, 66)
+        : new Rectangle(Ui.Width / 2 - 590 + (i % 2) * 600, 150 + (i / 2) * 108, 580, 100);
 
     public override void Update(float dt)
     {
@@ -58,6 +65,12 @@ public sealed class KickerSelectScene : Scene
         if (_grid.Update() && _grid.IsEnabled(_grid.Selected))
         {
             Game.Audio.Click();
+            if (_grid.Selected == AutoIndex)
+            {
+                _match.AutoPick = true;
+                MatchFlow.NextHomeKick(Game, _match);
+                return;
+            }
             var kicker = _match.Home.Kickers[_grid.Selected];
             Game.Scenes.Change(new PenaltyScene(Game, _match, true, kicker));
         }
@@ -80,18 +93,21 @@ public sealed class KickerSelectScene : Scene
         Ui.Fade(sb, Color.Black * 0.45f);
         Widgets.Scoreboard(sb, _match);
 
-        Ui.Text(sb, $"Série {_match.Round}: vyber exekutora  -  proti tobě chytá {_match.AwayKeeper.Name} ({_match.AwayKeeper.Rating})",
-            new Vector2(Ui.Width / 2f, 112), Color.White, 0.85f, Align.Center);
+        Ui.Text(sb, "KDO PŮJDE KOPAT?  Každý hráč kope jen jednou.",
+            new Vector2(Ui.Width / 2f, 114), Color.White, 0.85f, Align.Center);
 
         var team = _match.Home;
         for (int i = 0; i < team.Kickers.Count; i++)
         {
             var k = team.Kickers[i];
             bool used = _match.IsUsed(k);
-            Widgets.KickerCard(sb, CardRect(i), k, team, i == _grid.Selected && !used, used, _match.HomeRecordOf(k));
+            Widgets.KickerCard(sb, CardRect(i), k, team, i == _grid.Selected && !used, used, _match.HomeRecordOf(k), k == _recommended);
         }
 
-        Widgets.Hint(sb, "Šipky / myš - výběr hráče     Enter - na značku     Esc - menu");
+        Widgets.Button(sb, CardRect(AutoIndex), "VYBÍREJ ZA MĚ", _grid.Selected == AutoIndex,
+            "Hra pošle vždy nejlepšího volného hráče - rychlejší hra");
+
+        Widgets.Hint(sb, "Klikni na hráče     Enter - potvrdit     Esc - menu");
         sb.End();
     }
 }

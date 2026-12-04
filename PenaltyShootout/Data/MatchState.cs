@@ -17,7 +17,18 @@ public sealed class KickRecord
 /// </summary>
 public sealed class MatchState
 {
-    public const int RegularRounds = 5;
+    public const int DefaultRounds = 5;
+
+    /// <summary>Počet penalt na tým před náhlou smrtí (rychlý zápas = 3).</summary>
+    public int RegularRounds { get; init; } = DefaultRounds;
+
+    /// <summary>Když je true, střelce vybírá hra sama (rychlejší, jednodušší).</summary>
+    public bool AutoPick { get; set; }
+
+    public Difficulty Difficulty { get; init; } = Difficulty.Normal;
+
+    /// <summary>Pohár, do kterého zápas patří (null = samostatný zápas).</summary>
+    public Cup Cup { get; init; }
 
     public Team Home { get; }
     public Team Away { get; }
@@ -55,6 +66,17 @@ public sealed class MatchState
 
     public KickRecord HomeRecordOf(Kicker k) => HomeKicks.LastOrDefault(r => r.Kicker == k);
 
+    /// <summary>Nejlepší ještě nepoužitý střelec – hra ho doporučí / vybere sama.</summary>
+    public Kicker RecommendedKicker() =>
+        Home.Kickers.Where(k => !IsUsed(k)).OrderByDescending(k => k.PenaltySkill).First();
+
+    /// <summary>Nový zápas se stejnými týmy a nastavením (odveta).</summary>
+    public MatchState Rematch() =>
+        new(Home, Away, HomeKeeper, AwayKeeper, Arena)
+        {
+            RegularRounds = RegularRounds, AutoPick = AutoPick, Difficulty = Difficulty, Cup = Cup,
+        };
+
     public Kicker NextAwayKicker()
     {
         var order = Away.PenaltyOrder;
@@ -65,6 +87,20 @@ public sealed class MatchState
     {
         var rec = new KickRecord { Kicker = kicker, Outcome = outcome };
         (home ? HomeKicks : AwayKicks).Add(rec);
+    }
+
+    /// <summary>Může tahle penalta rozhodnout zápas (gólem nebo neproměněním)?</summary>
+    public bool IsDecisive(bool home)
+    {
+        var list = home ? HomeKicks : AwayKicks;
+        foreach (var o in new[] { ShotOutcome.Goal, ShotOutcome.Wide })
+        {
+            list.Add(new KickRecord { Outcome = o });
+            bool done = IsFinished(out _);
+            list.RemoveAt(list.Count - 1);
+            if (done) return true;
+        }
+        return false;
     }
 
     /// <summary>Je rozhodnuto? Pokud ano, vrátí vítěze.</summary>

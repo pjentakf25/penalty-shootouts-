@@ -14,23 +14,40 @@ Nebo otevři `penalty-shootout.slnx` ve Visual Studiu a spusť projekt `PenaltyS
 
 ## Jak se hraje
 
-1. **Tým → soupeř → brankář soupeře → prostředí** (stadion den/noc, venkovní hřiště, zimní hřiště).
-2. Před každou sérií vybereš **exekutora** – každý hráč kope jen jednou.
-3. Střela ve 3 krocích, vždy **mezerník / klik** ve správnou chvíli:
-   **směr** do strany → **výška** → **síla** (zelená zóna = ideál, červená = přes břevno).
-4. Když kope soupeř, **chytáš ty**: `A` / `W` / `D` (nebo šipky) = skok vlevo / střed / vpravo.
-5. 5 sérií, při remíze **náhlá smrt**. Rozstřel končí, jakmile je matematicky rozhodnuto.
+**Hlavní menu**
+
+- **Rychlý zápas** – vybereš jen obtížnost a hraje se: náhodné týmy podobné síly, 3 penalty, střelce vybírá hra.
+- **Pohár** – vybereš tým a obtížnost, pak hraješ čtvrtfinále → semifinále → finále.
+- **Vlastní zápas** – tvůj tým → soupeř → obtížnost → prostředí (stadion den/noc, venkovní, zimní hřiště).
+
+Týmy jsou ve třech záložkách: **Reprezentace**, **Česká liga** (Sparta, Slavia, Plzeň, Baník...)
+a **Nižší soutěže** (2. liga až vesnický okresní přebor). Síla týmu = 1–5 kroužků.
+
+**Když kopeš** (2 stisky):
+1. Terč krouží po bráně – **mezerník / klik** ho zastaví tam, kam chceš střílet.
+2. Ukazatel síly – zastav ho v **zelené** (červená = přes břevno).
+
+Před penaltou vybereš střelce (nejlepší volný je předvybraný, stačí Enter),
+nebo zvolíš **Vybírej za mě** a hra to dál dělá sama.
+
+**Když chytáš:** šipky / `A` `W` `D` nebo klik na tlačítko = skok vlevo / střed / vpravo.
+Nápověda ukazuje, kam se střelec dívá – většinou tam i kope, ale lepší střelci klamou.
+
+**Obtížnost:** lehká = slabší brankář soupeře a tvůj chytá líp, těžká = jednička soupeře.
+Při remíze po základních penaltách následuje **náhlá smrt**. Tip: hodně slabá střela doprostřed nahoru = **Panenka**.
 
 | Klávesa | Akce |
 |---|---|
 | Mezerník / Enter / levé tlačítko | potvrdit, zastavit ukazatel |
 | Šipky / WASD / myš | výběr v menu, skok brankáře |
+| Tab / Q / E | přepnutí záložky týmů |
 | Esc | zpět / pauza |
 | F11 | celá obrazovka |
 
-**Hráči:** útočníci mají vyšší *Razanci* (rychlost míče) i *Umístění* (přesnost a pomalejší ukazatele),
-obránci se trefují hůř. **Brankáři:** rating 47–91 – top brankář chytí většinu, slabý skoro nic.
-Tip: hodně slabá střela doprostřed nahoru = **Panenka**.
+**Hráči:** *Síla střely* = rychlost míče, *Přesnost* = jak moc míč letí tam, kam míříš (a pomalejší ukazatele).
+Reprezentace a Sparta/Slavia/Plzeň mají skutečné hráče (soupisky se mění – můžou být zastaralé),
+ostatní české kluby mají většinou vymyšlené hráče (shoda jména se skutečným hráčem je možná).
+Soupisky se upravují v `PenaltyShootout/Data/TeamDatabase.cs`.
 
 ## Struktura projektu
 
@@ -38,11 +55,11 @@ Tip: hodně slabá střela doprostřed nahoru = **Panenka**.
 PenaltyShootout/
 ├─ Program.cs, PenaltyGame.cs   vstupní bod, sdílené služby, vykreslení světa
 ├─ Core/       scény, vstup, náhoda, procedurální zvuky, ladicí screenshoty
-├─ Data/       hráči, brankáři, týmy (TeamDatabase), prostředí, stav zápasu
+├─ Data/       hráči, brankáři, týmy (TeamDatabase), prostředí, stav zápasu, obtížnost a pohár (Modes)
 ├─ Gameplay/   pravidla střely a zákroku (ShotResolver), animace střelce a brankáře
 ├─ Rendering/  vrcholy, sítě, MeshBuilder (kvádry/válce/koule), Renderer3D + kamera
 ├─ World/      hřiště a branky, stadion/park, postavičky, míč, sníh
-├─ Scenes/     Menu → Setup → KickerSelect → Penalty → Result
+├─ Scenes/     Menu → Setup → KickerSelect → Penalty → Result (+ MatchFlow: rychlý zápas, přechody)
 ├─ UI/         kreslení 2D (Ui), výběrová mřížka, widgety (skóre, karty, vlajky)
 └─ Content/    fonty (Arial, Arial Black)
 ```

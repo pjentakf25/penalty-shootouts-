@@ -7,6 +7,21 @@ namespace PenaltyShootout.Data;
 
 public enum PlayerPosition { Forward, Midfielder, Defender }
 
+/// <summary>Do které záložky v menu tým patří.</summary>
+public enum TeamCategory { National, CzechLeague, CzechLower }
+
+public static class TeamCategoryExtensions
+{
+    public static readonly TeamCategory[] All = { TeamCategory.National, TeamCategory.CzechLeague, TeamCategory.CzechLower };
+
+    public static string Czech(this TeamCategory c) => c switch
+    {
+        TeamCategory.National => "Reprezentace",
+        TeamCategory.CzechLeague => "Česká liga",
+        _ => "Nižší soutěže",
+    };
+}
+
 /// <summary>Jak nakreslit vlajku z barev v <see cref="Team.Flag"/>.</summary>
 public enum FlagStyle { Horizontal, Vertical, Cross, Czech, Brazil }
 
@@ -94,6 +109,9 @@ public sealed class Team
     /// <summary>Barvy vlajky (pro kartičku týmu v menu).</summary>
     public Color[] Flag { get; init; }
     public FlagStyle FlagStyle { get; init; } = FlagStyle.Horizontal;
+    public TeamCategory Category { get; init; } = TeamCategory.National;
+    /// <summary>Krátký popis na kartičce (soutěž, přezdívka...).</summary>
+    public string Note { get; init; }
     public List<Kicker> Kickers { get; init; } = new();
     public List<Goalkeeper> Keepers { get; init; } = new();
 
@@ -101,6 +119,19 @@ public sealed class Team
 
     public int AttackRating =>
         (int)Math.Round(Kickers.OrderByDescending(k => k.PenaltySkill).Take(5).Average(k => k.PenaltySkill));
+
+    /// <summary>Celková síla týmu 0–100 (útok + brankář).</summary>
+    public int Strength => (int)Math.Round(AttackRating * 0.55 + BestKeeper.Rating * 0.45);
+
+    /// <summary>Síla týmu jako 1–5 "hvězdiček" – srozumitelné i pro nefotbalisty.</summary>
+    public int Stars => Strength switch
+    {
+        >= 85 => 5,
+        >= 78 => 4,
+        >= 70 => 3,
+        >= 61 => 2,
+        _ => 1,
+    };
 
     /// <summary>Pořadí exekutorů soupeře (AI posílá nejlepší střelce jako první).</summary>
     public IReadOnlyList<Kicker> PenaltyOrder =>

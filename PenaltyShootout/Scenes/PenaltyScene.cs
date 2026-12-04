@@ -12,12 +12,31 @@ namespace PenaltyShootout.Scenes;
 
 /// <summary>
 /// Jedna penalta ve 3D.
-/// Když kope hráč: 1) směr do strany, 2) výška, 3) síla – vždy mezerník / klik ve správnou chvíli.
-/// Když kope soupeř: hráč chytá – A/D/W určí, kam brankář skočí.
+/// Když kope hráč: 1) terč jezdí po bráně – zastavíš ho, 2) síla – vždy mezerník / klik.
+/// Když kope soupeř: hráč chytá – šipky / tlačítka určí, kam brankář skočí.
+/// Střelec soupeře se "dívá" do strany – většinou tam i kope (nápověda pro brankáře).
 /// </summary>
 public sealed class PenaltyScene : Scene
 {
-    private enum Phase { Intro, AimX, AimY, Power, Wait, RunUp, Flight, Result }
+    private enum Phase { Intro, Aim, Power, Wait, RunUp, Flight, Result }
+
+    /// <summary>Zrychlení rozběhu a animací – hra má odsýpat.</summary>
+    private const float AnimSpeed = 1.3f;
+
+    private static readonly string[] GoalLines =
+    {
+        "Brankář neměl šanci!", "Přesně k tyči!", "Chladnokrevně proměněno!", "Síť se vlní!",
+        "To byla dělovka!", "Bez zaváhání!", "Jako na tréninku!",
+    };
+    private static readonly string[] SaveLines =
+    {
+        "Brankář vystihl stranu!", "Skvělý zákrok!", "Chytil to jako nic!", "Tohle nepustí!",
+        "Brankář čaroval!",
+    };
+    private static readonly string[] MissLines =
+    {
+        "Tohle letí do tribuny...", "Ach jo, vedle.", "Nervy zapracovaly.", "Míč poslal na parkoviště!",
+    };
 
     private static readonly Vector3 CamPos = new(0.6f, 2.45f, 19.6f);
     private static readonly Vector3 CamTarget = new(0, 1.0f, 0);
@@ -39,6 +58,11 @@ public sealed class PenaltyScene : Scene
     // ukazatele
     private float _meter;
     private float _aimX, _aimY = 1.2f, _power;
+
+    // chytání: kam se střelec soupeře dívá a tlačítka pro skok
+    private int _tell;
+    private readonly bool _decisive;
+    private string _comment;
 
     // střela
     private ShotPlan _plan;
@@ -65,7 +89,10 @@ public sealed class PenaltyScene : Scene
         _kickerCtl = new KickerController(Appearance.ForKicker(kicker, _shootTeam));
         _keeperCtl = new KeeperController(Appearance.ForKeeper(_keeper, _keepTeam));
         _ball.Reset();
+        _decisive = match.IsDecisive(playerShoots);
     }
+
+    private static Rectangle DiveRect(int dir) => new(Ui.Width / 2 - 75 + dir * 170, Ui.Height - 126, 150, 112);
 
     private void SetPhase(Phase p)
     {
@@ -93,27 +120,32 @@ public sealed class PenaltyScene : Scene
         switch (_phase)
         {
             case Phase.Intro:
-                if (_phaseTime > 1.4f || (_phaseTime > 0.4f && Input.Action))
-                    SetPhase(_playerShoots ? Phase.AimX : Phase.Wait);
+                if (_phaseTime > 1.0f || (_phaseTime > 0.15f && Input.Action))
+                {
+                    if (_playerShoots) SetPhase(Phase.Aim);
+                    else BeginWait();
+                }
                 break;
 
-            case Phase.AimX:
-                _meter += dt * ShotResolver.AimSpeed(_kicker);
+            case Phase.Aim:
+                // terč krouží po bráně (Lissajousova křivka) – jedním stiskem zvolíš směr i výšku
+                _meter += dt * ShotResolver.AimSpeed(_kicker) * 0.8f;
                 _aimX = MathF.Sin(_meter) * ShotResolver.AimRangeX;
-                if (Input.Action) { Game.Audio.Click(); float x = _aimX; SetPhase(Phase.AimY); _aimX = x; }
-                break;
-
-            case Phase.AimY:
-                _meter += dt * ShotResolver.AimSpeed(_kicker) * 0.9f;
-                _aimY = ShotResolver.AimMinY + (0.5f - 0.5f * MathF.Cos(_meter)) * (ShotResolver.AimMaxY - ShotResolver.AimMinY);
-                if (Input.Action) { Game.Audio.Click(); float y = _aimY; SetPhase(Phase.Power); _aimY = y; }
+                _aimY = ShotResolver.AimMinY + (0.5f - 0.5f * MathF.Cos(_meter * 1.57f + 0.6f)) * (ShotResolver.AimMaxY - ShotResolver.AimMinY);
+                if (_phaseTime > 0.12f && Input.Action)
+                {
+                    Game.Audio.Click();
+                    float x = _aimX, y = _aimY;
+                    SetPhase(Phase.Power);
+                    _aimX = x; _aimY = y;
+                }
                 break;
 
             case Phase.Power:
                 _meter += dt * ShotResolver.PowerSpeed(_kicker);
                 float tri = _meter % 2f;
                 _power = tri < 1f ? tri : 2f - tri;
-                if (Input.Action)
+                if (_phaseTime > 0.12f && Input.Action)
                 {
                     _plan = ShotResolver.Build(_kicker, new Vector2(_aimX, _aimY), _power);
                     StartRun();
@@ -122,11 +154,7 @@ public sealed class PenaltyScene : Scene
 
             case Phase.Wait:
                 ReadDiveInput();
-                if (_phaseTime > 1.0f)
-                {
-                    _plan = ShotResolver.BuildAi(_kicker);
-                    StartRun();
-                }
+                if (_phaseTime > 0.9f) StartRun();
                 break;
 
             case Phase.RunUp:
@@ -140,16 +168,32 @@ public sealed class PenaltyScene : Scene
 
             case Phase.Result:
                 _flightTime += dt;
-                if (_phaseTime > 3.0f || (_phaseTime > 1.0f && Input.Action)) Finish();
+                if (_phaseTime > 2.2f || (_phaseTime > 0.5f && Input.Action)) Finish();
                 break;
         }
 
-        _kickerCtl.Update(dt);
+        _kickerCtl.Update(dt * AnimSpeed);
         if (_kickerCtl.JustKicked) Kick();
         _keeperCtl.Update(dt);
         _ball.Update(dt);
 
         UpdateCamera();
+    }
+
+    /// <summary>Soupeř si předem vybere střelu; podle ní (většinou) "kouká" do strany.</summary>
+    private void BeginWait()
+    {
+        _plan = ShotResolver.BuildAi(_kicker);
+        int real = ShotResolver.Zone(_plan.Target.X);
+        float honesty = 0.85f - 0.25f * ShotResolver.Accuracy01(_kicker); // lepší střelci víc klamou
+        if (Rng.Chance(honesty)) _tell = real;
+        else
+        {
+            int other;
+            do other = Rng.Shared.Next(3) - 1; while (other == real);
+            _tell = other;
+        }
+        SetPhase(Phase.Wait);
     }
 
     private void ReadDiveInput()
@@ -158,6 +202,9 @@ public sealed class PenaltyScene : Scene
         if (Input.Left) _playerDive = -1;
         else if (Input.Right) _playerDive = 1;
         else if (Input.Up || Input.Pressed(Keys.Space)) _playerDive = 0;
+        else if (Input.LeftClick)
+            for (int d = -1; d <= 1; d++)
+                if (DiveRect(d).Contains(Input.MousePosition)) _playerDive = d;
         if (_playerDive.HasValue) Game.Audio.Click();
     }
 
@@ -200,11 +247,15 @@ public sealed class PenaltyScene : Scene
         var frame = ShotResolver.Frame(t);
         if (frame.HasValue) return frame.Value;
 
+        // obtížnost: na lehkou soupeřův brankář chytá hůř a tvůj líp
+        int help = _match.Difficulty.Help();
+        int rating = _keeper.Rating + (_playerShoots ? -help : help);
+
         float chance;
         if (_plan.Panenka)
-            chance = ShotResolver.PanenkaSaveChance(_keeper.Rating);
+            chance = ShotResolver.PanenkaSaveChance(rating);
         else
-            chance = ShotResolver.SaveChance(_keeper.Rating, t, _plan.SpeedNorm);
+            chance = ShotResolver.SaveChance(rating, t, _plan.SpeedNorm);
 
         if (!_playerShoots)
         {
@@ -295,6 +346,9 @@ public sealed class PenaltyScene : Scene
         if (good) Game.Audio.Cheer(crowd); else Game.Audio.Groan(crowd);
 
         _banner = ShotResolver.Banner(_outcome, _plan.Panenka && scored);
+        var lines = scored ? GoalLines : _outcome == ShotOutcome.Saved ? SaveLines : MissLines;
+        _comment = _plan.Panenka && scored ? "Drzá Panenka! Jako Antonín Panenka v roce 1976!" : lines[Rng.Shared.Next(lines.Length)];
+        if (!_playerShoots && _outcome == ShotOutcome.Saved && _playerDive.HasValue) _comment = "Uhodl jsi stranu!";
         _bannerColor = scored ? Ui.GoalGreen : _outcome == ShotOutcome.Saved ? new Color(90, 170, 255) : Ui.MissRed;
         _bannerTime = 0;
         _shake = scored ? 0.6f : 0.3f;
@@ -317,7 +371,7 @@ public sealed class PenaltyScene : Scene
         else if (_playerShoots)
             Game.Scenes.Change(new PenaltyScene(Game, _match, false, _match.NextAwayKicker()));
         else
-            Game.Scenes.Change(new KickerSelectScene(Game, _match));
+            MatchFlow.NextHomeKick(Game, _match);
     }
 
     private void UpdateCamera()
@@ -325,7 +379,7 @@ public sealed class PenaltyScene : Scene
         var cam = Game.Renderer.Camera;
         if (_phase == Phase.Intro)
         {
-            float u = MathHelper.SmoothStep(0, 1, MathHelper.Clamp(_phaseTime / 1.3f, 0, 1));
+            float u = MathHelper.SmoothStep(0, 1, MathHelper.Clamp(_phaseTime / 0.85f, 0, 1));
             cam.Position = Vector3.Lerp(new Vector3(7f, 4.5f, 23f), CamPos, u);
             cam.Target = Vector3.Lerp(new Vector3(0, 0.8f, 9f), CamTarget, u);
         }
@@ -379,17 +433,14 @@ public sealed class PenaltyScene : Scene
             case Phase.Intro:
                 DrawIntro(sb);
                 break;
-            case Phase.AimX:
-            case Phase.AimY:
+            case Phase.Aim:
                 DrawAim(sb);
-                Widgets.Hint(sb, _phase == Phase.AimX
-                    ? "MEZERNÍK / KLIK - zastav SMĚR (do strany)"
-                    : "MEZERNÍK / KLIK - zastav VÝŠKU");
+                DrawPrompt(sb, "ZASTAV TERČ", "tam, kam chceš střílet  -  MEZERNÍK nebo KLIK");
                 break;
             case Phase.Power:
                 DrawAim(sb);
                 DrawPowerBar(sb);
-                Widgets.Hint(sb, "MEZERNÍK / KLIK - zastav SÍLU (zelená = ideál, červená = přes břevno)");
+                DrawPrompt(sb, "ZASTAV SÍLU V ZELENÉ", "červená = míč letí přes bránu  -  MEZERNÍK nebo KLIK");
                 break;
             case Phase.Wait:
             case Phase.RunUp:
@@ -397,7 +448,7 @@ public sealed class PenaltyScene : Scene
                 break;
             case Phase.Result:
                 DrawBanner(sb);
-                if (_phaseTime > 1.0f) Widgets.Hint(sb, "MEZERNÍK - pokračovat");
+                if (_phaseTime > 0.5f) Widgets.Hint(sb, "MEZERNÍK / KLIK - dál");
                 break;
         }
 
@@ -419,15 +470,15 @@ public sealed class PenaltyScene : Scene
         var r = new Rectangle(20, Ui.Height - 146, 360, 126);
         Ui.Panel(sb, r, null, _shootTeam.Shirt);
         Widgets.Flag(sb, new Rectangle(r.X + 14, r.Y + 14, 36, 24), _shootTeam);
-        Ui.Text(sb, _kicker.Name, new Vector2(r.X + 60, r.Y + 12), Color.White);
-        Ui.Text(sb, $"{_kicker.Position.Czech()}  -  {_shootTeam.Name}", new Vector2(r.X + 14, r.Y + 44), Ui.Muted, 0.72f);
-        Widgets.StatBar(sb, new Vector2(r.X + 14, r.Y + 72), r.Width - 28, "Razance", _kicker.Power);
-        Widgets.StatBar(sb, new Vector2(r.X + 14, r.Y + 96), r.Width - 28, "Umístění", _kicker.Accuracy);
+        Ui.TextFit(sb, _kicker.Name, new Vector2(r.X + 60, r.Y + 12), Color.White, 1f, r.Width - 74);
+        Ui.TextFit(sb, $"{_kicker.Position.Czech()}  -  {_shootTeam.Name}", new Vector2(r.X + 14, r.Y + 44), Ui.Muted, 0.72f, r.Width - 28);
+        Widgets.StatBar(sb, new Vector2(r.X + 14, r.Y + 72), r.Width - 28, "Síla střely", _kicker.Power);
+        Widgets.StatBar(sb, new Vector2(r.X + 14, r.Y + 96), r.Width - 28, "Přesnost", _kicker.Accuracy);
 
         // brankář vpravo nahoře
         var k = new Rectangle(Ui.Width - 330, 20, 310, 96);
         Ui.Panel(sb, k, null, _keepTeam.KeeperShirt);
-        Ui.Text(sb, _keeper.Name, new Vector2(k.X + 14, k.Y + 12), Color.White, 0.9f);
+        Ui.TextFit(sb, _keeper.Name, new Vector2(k.X + 14, k.Y + 12), Color.White, 0.9f, k.Width - 28);
         Ui.Text(sb, $"Brankář {_keepTeam.Code}  -  {_keeper.Tier}", new Vector2(k.X + 14, k.Y + 40), Ui.Muted, 0.7f);
         Widgets.StatBar(sb, new Vector2(k.X + 14, k.Y + 68), k.Width - 28, "Chytání", _keeper.Rating);
 
@@ -439,9 +490,18 @@ public sealed class PenaltyScene : Scene
     private void DrawIntro(SpriteBatch sb)
     {
         float a = MathHelper.Clamp(_phaseTime / 0.3f, 0, 1);
-        string top = _playerShoots ? "NA ZNAČCE" : "KOPE SOUPEŘ";
-        Ui.Text(sb, top, new Vector2(Ui.Width / 2f, 250), Color.White * a, 0.9f, Align.Center);
-        Ui.TextCentered(sb, _kicker.Name.ToUpperInvariant(), new Vector2(Ui.Width / 2f, 320), Ui.Accent * a, 0.9f);
+        string top = _playerShoots ? "KOPEŠ TY" : "CHYTÁŠ TY - KOPE SOUPEŘ";
+        Ui.Text(sb, top, new Vector2(Ui.Width / 2f, 230), Color.White * a, 0.9f, Align.Center);
+        string name = _kicker.Name.ToUpperInvariant();
+        float sc = MathF.Min(0.9f, 1100f / Ui.Measure(name, 1f, true).X);
+        Ui.TextCentered(sb, name, new Vector2(Ui.Width / 2f, 300), Ui.Accent * a, sc);
+        if (_decisive)
+        {
+            float p = Ui.Pulse(_phaseTime, 10f);
+            Ui.Text(sb, "ROZHODUJÍCÍ PENALTA!", new Vector2(Ui.Width / 2f, 360), Color.Lerp(Ui.MissRed, Color.White, p * 0.4f) * a, 1.1f, Align.Center);
+        }
+        else if (_match.SuddenDeath)
+            Ui.Text(sb, "NÁHLÁ SMRT - kdo mine a soupeř dá, prohrává", new Vector2(Ui.Width / 2f, 360), Ui.MissRed * a, 0.85f, Align.Center);
     }
 
     private void DrawAim(SpriteBatch sb)
@@ -458,21 +518,8 @@ public sealed class PenaltyScene : Scene
         Ui.Line(sb, c1, c2, frameCol, 2);
         Ui.Line(sb, c2, c3, frameCol, 2);
 
-        float y = _phase == Phase.AimX ? 1.2f : _aimY;
+        float y = _aimY;
         var pos = Proj(new Vector3(_aimX, y, 0));
-
-        if (_phase == Phase.AimX)
-        {
-            var a = Proj(new Vector3(-ShotResolver.AimRangeX, 1.2f, 0));
-            var b = Proj(new Vector3(ShotResolver.AimRangeX, 1.2f, 0));
-            Ui.Line(sb, a, b, Ui.Accent * 0.6f, 3);
-        }
-        else
-        {
-            var a = Proj(new Vector3(_aimX, ShotResolver.AimMinY, 0));
-            var b = Proj(new Vector3(_aimX, ShotResolver.AimMaxY, 0));
-            Ui.Line(sb, a, b, Ui.Accent * 0.6f, 3);
-        }
 
         // kroužek = očekávaný rozptyl (podle Umístění hráče)
         float spread = ShotResolver.Spread(_kicker, MathF.Min(_power, ShotResolver.SweetPowerMax));
@@ -488,12 +535,12 @@ public sealed class PenaltyScene : Scene
         Ui.Line(sb, pos - new Vector2(0, radius + 8), pos - new Vector2(0, radius - 6), col, 2);
         Ui.Line(sb, pos + new Vector2(0, radius - 6), pos + new Vector2(0, radius + 8), col, 2);
 
-        // kroky 1-2-3
-        string[] steps = { "SMĚR", "VÝŠKA", "SÍLA" };
-        int current = _phase == Phase.AimX ? 0 : _phase == Phase.AimY ? 1 : 2;
-        for (int i = 0; i < 3; i++)
+        // kroky 1-2
+        string[] steps = { "MÍŘENÍ", "SÍLA" };
+        int current = _phase == Phase.Aim ? 0 : 1;
+        for (int i = 0; i < steps.Length; i++)
         {
-            var r = new Rectangle(Ui.Width / 2 - 165 + i * 112, 112, 106, 30);
+            var r = new Rectangle(Ui.Width / 2 - 125 + i * 130, 112, 120, 30);
             Ui.Rect(sb, r, i == current ? Ui.Accent : i < current ? Ui.GoalGreen * 0.8f : Color.Black * 0.5f);
             Ui.Text(sb, $"{i + 1}. {steps[i]}", new Vector2(r.Center.X, r.Y + 4), i == current ? Color.Black : Color.White, 0.72f, Align.Center, shadow: false);
         }
@@ -518,20 +565,44 @@ public sealed class PenaltyScene : Scene
 
     private void DrawDiveHint(SpriteBatch sb)
     {
-        var r = new Rectangle(Ui.Width - 540, Ui.Height - 146, 520, 96);
-        Ui.Panel(sb, r, null, new Color(90, 170, 255));
+        float glow = Ui.Pulse(Game.Time, 8f);
         if (_playerDive.HasValue)
         {
             string dir = _playerDive.Value switch { -1 => "VLEVO", 1 => "VPRAVO", _ => "NA STŘED" };
-            Ui.Text(sb, $"Skočíš {dir}!", new Vector2(r.Center.X, r.Y + 30), Ui.Accent, 1.1f, Align.Center);
+            Ui.Text(sb, $"Skáčeš {dir}!", new Vector2(Ui.Width / 2f, Ui.Height - 270), Ui.Accent, 1f, Align.Center);
         }
         else
         {
-            Ui.Text(sb, "Hádej, kam kope!", new Vector2(r.Center.X, r.Y + 12), Color.White, 1f, Align.Center);
-            Ui.Text(sb, "A / šipka vlevo  -  W / šipka nahoru (střed)  -  D / šipka vpravo",
-                new Vector2(r.Center.X, r.Y + 46), Ui.Muted, 0.7f, Align.Center);
-            Ui.Text(sb, "Nic = brankář chytá sám", new Vector2(r.Center.X, r.Y + 68), Ui.Muted, 0.65f, Align.Center);
+            Ui.Text(sb, "KAM SKOČÍŠ?", new Vector2(Ui.Width / 2f, Ui.Height - 290), Color.White, 1.1f, Align.Center);
+            string look = _tell switch { -1 => "doleva", 1 => "doprava", _ => "doprostřed" };
+            Ui.Text(sb, $"Střelec se dívá {look}... (ale může klamat)", new Vector2(Ui.Width / 2f, Ui.Height - 245),
+                Ui.Accent * (0.6f + 0.4f * glow), 0.8f, Align.Center);
         }
+
+        string[] labels = { "VLEVO", "STŘED", "VPRAVO" };
+        string[] keys = { "šipka vlevo / A", "šipka nahoru / W", "šipka vpravo / D" };
+        var dirs = new[] { new Vector2(-1, 0), new Vector2(0, -1), new Vector2(1, 0) };
+        for (int d = -1; d <= 1; d++)
+        {
+            var r = DiveRect(d);
+            bool chosen = _playerDive == d;
+            bool hover = !_playerDive.HasValue && r.Contains(Input.MousePosition);
+            Widgets.ArrowButton(sb, r, dirs[d + 1], labels[d + 1], keys[d + 1], hover || (!_playerDive.HasValue && d == _tell), chosen, glow);
+        }
+        if (!_playerDive.HasValue)
+            Ui.Text(sb, "Nic nezmáčkneš = brankář chytá sám", new Vector2(Ui.Width / 2f, Ui.Height - 212), Ui.Muted, 0.65f, Align.Center);
+    }
+
+    /// <summary>Velká blikající výzva dole uprostřed – co teď udělat.</summary>
+    private void DrawPrompt(SpriteBatch sb, string main, string sub)
+    {
+        float p = Ui.Pulse(Game.Time, 6f);
+        float w = MathF.Max(Ui.Measure(main, 1.2f).X, Ui.Measure(sub, 0.68f).X);
+        var r = new Rectangle((int)(Ui.Width / 2f - w / 2 - 30), Ui.Height - 128, (int)w + 60, 96);
+        Ui.Rect(sb, r, Color.Black * 0.55f);
+        Ui.Frame(sb, r, Ui.Accent * (0.4f + 0.6f * p), 2);
+        Ui.Text(sb, main, new Vector2(Ui.Width / 2f, r.Y + 10), Color.Lerp(Ui.Accent, Color.White, p * 0.5f), 1.2f, Align.Center);
+        Ui.Text(sb, sub, new Vector2(Ui.Width / 2f, r.Y + 58), Color.White * 0.85f, 0.68f, Align.Center);
     }
 
     private void DrawBanner(SpriteBatch sb)
@@ -540,5 +611,12 @@ public sealed class PenaltyScene : Scene
         float t = _bannerTime;
         float pop = t < 0.18f ? MathHelper.Lerp(0.3f, 1.25f, t / 0.18f) : MathHelper.Lerp(1.25f, 1.0f, MathHelper.Clamp((t - 0.18f) / 0.2f, 0, 1));
         Ui.TextCentered(sb, _banner, new Vector2(Ui.Width / 2f, 300), _bannerColor, 1.35f * pop);
+        if (_comment != null && t > 0.25f)
+        {
+            float a = MathHelper.Clamp((t - 0.25f) / 0.25f, 0, 1);
+            var size = Ui.Measure(_comment, 0.95f);
+            Ui.Rect(sb, new Rectangle((int)(Ui.Width / 2f - size.X / 2 - 20), 364, (int)size.X + 40, 40), Color.Black * 0.5f * a);
+            Ui.Text(sb, _comment, new Vector2(Ui.Width / 2f, 370), Color.White * a, 0.95f, Align.Center);
+        }
     }
 }

@@ -11,7 +11,7 @@ namespace PenaltyShootout.Scenes;
 /// <summary>Konec rozstřelu – výsledek a přehled všech penalt.</summary>
 public sealed class ResultScene : Scene
 {
-    private static readonly string[] Buttons = { "Odveta", "Nový zápas", "Hlavní menu" };
+    private readonly string[] _buttons;
 
     private readonly MatchState _match;
     private readonly bool _homeWins;
@@ -22,7 +22,13 @@ public sealed class ResultScene : Scene
     {
         _match = match;
         match.IsFinished(out _homeWins);
-        _menu = new SelectionGrid { Count = Buttons.Length, Columns = 3, RectFor = ButtonRect, OnMove = game.Audio.Click };
+        var cup = match.Cup;
+        _buttons = cup == null
+            ? new[] { "Odveta", "Rychlý zápas", "Hlavní menu" }
+            : _homeWins && !cup.IsFinal
+                ? new[] { $"Hrát {Cup.StageNames[cup.Stage + 1].ToLowerInvariant()}", "Hlavní menu" }
+                : new[] { "Nový pohár", "Hlavní menu" };
+        _menu = new SelectionGrid { Count = _buttons.Length, Columns = _buttons.Length, RectFor = ButtonRect, OnMove = game.Audio.Click };
     }
 
     public override void Enter()
@@ -31,7 +37,12 @@ public sealed class ResultScene : Scene
         if (_homeWins) Game.Audio.Cheer(crowd); else Game.Audio.Groan(crowd);
     }
 
-    private static Rectangle ButtonRect(int i) => new(Ui.Width / 2 - 390 + i * 270, 610, 240, 58);
+    private Rectangle ButtonRect(int i)
+    {
+        const int w = 270, gap = 24;
+        int total = _buttons.Length * w + (_buttons.Length - 1) * gap;
+        return new Rectangle(Ui.Width / 2 - total / 2 + i * (w + gap), 610, w, 58);
+    }
 
     public override void Update(float dt)
     {
@@ -43,15 +54,23 @@ public sealed class ResultScene : Scene
         if (!_menu.Update()) return;
 
         Game.Audio.Click();
-        switch (_menu.Selected)
+        if (_menu.Selected == _buttons.Length - 1) { Game.Scenes.Change(new MainMenuScene(Game)); return; }
+
+        var cup = _match.Cup;
+        if (cup == null)
         {
-            case 0:
-                var rematch = new MatchState(_match.Home, _match.Away, _match.HomeKeeper, _match.AwayKeeper, _match.Arena);
-                Game.Scenes.Change(new KickerSelectScene(Game, rematch));
-                break;
-            case 1: Game.Scenes.Change(new SetupScene(Game)); break;
-            default: Game.Scenes.Change(new MainMenuScene(Game)); break;
+            var next = _menu.Selected == 0 ? _match.Rematch() : MatchFlow.QuickMatch(_match.Difficulty);
+            MatchFlow.Start(Game, next);
         }
+        else if (_homeWins && !cup.IsFinal)
+        {
+            cup.Advance();
+            var next = cup.CreateMatch();
+            next.AutoPick = _match.AutoPick;
+            MatchFlow.Start(Game, next);
+        }
+        else
+            Game.Scenes.Change(new SetupScene(Game, cup: true));
     }
 
     public override void Draw(float dt)
@@ -62,12 +81,19 @@ public sealed class ResultScene : Scene
         Ui.Fade(sb, Color.Black * 0.45f);
 
         float pop = MathHelper.Clamp(_time / 0.35f, 0, 1);
+        var cup = _match.Cup;
         string title = _homeWins ? "VÍTĚZSTVÍ!" : "PROHRA";
+        string sub = $"{(_homeWins ? _match.Home : _match.Away).Name} vyhrává penaltový rozstřel";
+        if (cup != null)
+        {
+            if (_homeWins && cup.IsFinal) { title = "VYHRÁL JSI POHÁR!"; sub = $"{_match.Home.Name} je šampion!"; }
+            else if (_homeWins) sub = $"Postupuješ! Další soupeř: {cup.Opponents[cup.Stage + 1].Name} ({Cup.StageNames[cup.Stage + 1]})";
+            else { title = "KONEC V POHÁRU"; sub = $"Vypadl jsi - {cup.StageName.ToLowerInvariant()}. Zkus to znovu!"; }
+        }
         var color = _homeWins ? Ui.GoalGreen : Ui.MissRed;
-        Ui.TextCentered(sb, title, new Vector2(Ui.Width / 2f, 80), color, 1.2f * (0.6f + 0.4f * pop));
-
-        var winner = _homeWins ? _match.Home : _match.Away;
-        Ui.Text(sb, $"{winner.Name} vyhrává penaltový rozstřel", new Vector2(Ui.Width / 2f, 140), Color.White, 0.9f, Align.Center);
+        float big = MathF.Min(1.2f, 1150f / Ui.Measure(title, 1f, true).X);
+        Ui.TextCentered(sb, title, new Vector2(Ui.Width / 2f, 80), color, big * (0.6f + 0.4f * pop));
+        Ui.TextFit(sb, sub, new Vector2(Ui.Width / 2f, 140), Color.White, 0.9f, 1200, Align.Center);
 
         var score = new Rectangle(Ui.Width / 2 - 260, 180, 520, 90);
         Ui.Panel(sb, score);
@@ -80,14 +106,14 @@ public sealed class ResultScene : Scene
         KickList(sb, new Rectangle(Ui.Width / 2 - 560, 290, 540, 300), _match.Home, _match.HomeKicks);
         KickList(sb, new Rectangle(Ui.Width / 2 + 20, 290, 540, 300), _match.Away, _match.AwayKicks);
 
-        for (int i = 0; i < Buttons.Length; i++) Widgets.Button(sb, ButtonRect(i), Buttons[i], i == _menu.Selected);
+        for (int i = 0; i < _buttons.Length; i++) Widgets.Button(sb, ButtonRect(i), _buttons[i], i == _menu.Selected);
         sb.End();
     }
 
     private static void KickList(SpriteBatch sb, Rectangle r, Team team, List<KickRecord> kicks)
     {
         Ui.Panel(sb, r, null, team.Shirt);
-        Ui.Text(sb, team.Name, new Vector2(r.X + 16, r.Y + 10), Color.White);
+        Ui.TextFit(sb, team.Name, new Vector2(r.X + 16, r.Y + 10), Color.White, 1f, r.Width - 32);
         int rows = Math.Min(kicks.Count, 9);
         int first = kicks.Count - rows;
         for (int i = 0; i < rows; i++)
@@ -95,7 +121,7 @@ public sealed class ResultScene : Scene
             var k = kicks[first + i];
             float y = r.Y + 46 + i * 27;
             Ui.Dot(sb, new Vector2(r.X + 26, y + 11), 8, k.Scored ? Ui.GoalGreen : Ui.MissRed);
-            Ui.Text(sb, $"{first + i + 1}.  {k.Kicker.Name}", new Vector2(r.X + 44, y), Color.White, 0.75f);
+            Ui.TextFit(sb, $"{first + i + 1}.  {k.Kicker.Name}", new Vector2(r.X + 44, y), Color.White, 0.75f, r.Width - 200);
             string res = Gameplay.ShotResolver.ShortLabel(k.Outcome);
             Ui.Text(sb, res, new Vector2(r.Right - 16, y), k.Scored ? Ui.GoalGreen : Ui.MissRed, 0.75f, Align.Right);
         }
